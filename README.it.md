@@ -4,31 +4,41 @@
 
 ![Anteprima dashboard (dati demo)](docs/screenshot.jpg)
 
-Dashboard locale in tempo reale per monitorare l'uso di Google Antigravity: sessioni, token in input/output/cache, tool chiamati e modelli usati.
+Dashboard locale in tempo reale per monitorare l'uso di Google Antigravity (sessioni, token input/output/cache, tool, modelli) ed esportare le tue conversazioni in **Markdown pulito e portabile**.
 
 ## Funzionalità
-- Server HTTP locale leggero (solo libreria standard Python, zero dipendenze)
-- API JSON su `/api/stats`, dashboard con aggiornamento automatico ogni 3 secondi
-- Legge i log locali di Antigravity (`~/.gemini/antigravity`): nessun dato lascia il tuo PC
-- `antigravity_stats.py`: genera un report HTML statico
+- **Zero dipendenze:** server HTTP locale scritto in pura libreria standard Python.
+- **Telemetria live (`/api/stats`):** aggiornamento automatico ogni 3 secondi, ripartizione per giorno/settimana/mese, progetti, modelli reali e contatore delta da reset.
+- **Export Clean Markdown (`⬇ MD` — `/api/export-md`):** esporta in 1 click una **singola sessione**, un **periodo** (giorno/settimana/mese) o l'**intero storico di un progetto** in `.md` leggibile con frontmatter YAML.
+  - Legge `transcript_full.jsonl` in modo deterministico a **0 token** (nessun troncamento).
+  - Rimuove tutto il rumore tecnico (tool call, output terminale, thinking log) mantenendo integri al 100% i tuoi prompt e le risposte finali.
+  - Portabile ovunque: Obsidian, Notion, documentazione/PR Git o come contesto pulito per altri LLM.
+- **⚡ Live Flow (`/flow`):** vista Mission Control in tempo reale alimentata da Server-Sent Events (`/api/events`) con animazione Canvas 2D di turni modello e tool call.
+- **Interfaccia bilingue IT / EN** e modalità `--demo` con dati fittizi.
+- **100% locale:** legge `~/.gemini/antigravity` sul tuo PC, nessun dato esce dalla macchina.
+- `antigravity_stats.py`: genera un report HTML statico standalone.
 
 ## Requisiti
-Python 3.8+ e Antigravity già usato almeno una volta.
+Python 3.8+ e Google Antigravity già usato almeno una volta.
 
 ## Avvio
 ```bash
 python antigravity_live_server.py
 ```
-Si apre il browser su http://localhost:4242
+Apri il browser su http://localhost:4242 (Live Flow su http://localhost:4242/flow).
 
-Report statico:
+Opzioni utili:
 ```bash
-python antigravity_stats.py
+python antigravity_live_server.py --port 8080   # porta personalizzata
+python antigravity_live_server.py --demo        # avvio con dati finti
+python antigravity_stats.py                     # genera report HTML statico
 ```
 
 ## Privacy
-Tutto resta in locale. Il report statico generato contiene i nomi dei tuoi progetti: non pubblicarlo.
+Tutto resta in locale. I file esportati (`.md` e report statico `antigravity_dashboard.html`) contengono i tuoi prompt e i nomi dei progetti: non pubblicarli.
+
+## Changelog
+Vedi [CHANGELOG.md](CHANGELOG.md).
 
 ## Licenza
 MIT
-

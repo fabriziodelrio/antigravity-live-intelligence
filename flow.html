@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="it" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <title>Antigravity — Live Mission Control</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #07090f;
+      --panel: #0d111a;
+      --border: #1e2638;
+      --accent-rose: #f43f5e;
+      --accent-indigo: #6366f1;
+      --accent-cyan: #22d3ee;
+      --accent-emerald: #10b981;
+      --accent-amber: #f59e0b;
+    }
+    body {
+      background-color: var(--bg);
+      color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      overflow-x: hidden;
+    }
+    .grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(30, 41, 59, 0.22) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.22) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+    .node-card {
+      background: rgba(13, 17, 26, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      transition: border-color 0.2s ease, box-shadow 0.25s ease, transform 0.2s ease;
+      position: relative;
+      z-index: 10;
+      backdrop-filter: blur(6px);
+    }
+    .node-card.pulse-rose {
+      border-color: #f43f5e !important;
+      box-shadow: 0 0 22px rgba(244, 63, 94, 0.35);
+    }
+    .node-card.pulse-cyan {
+      border-color: #22d3ee !important;
+      box-shadow: 0 0 22px rgba(34, 211, 238, 0.35);
+    }
+    .node-card.pulse-emerald {
+      border-color: #10b981 !important;
+      box-shadow: 0 0 22px rgba(16, 185, 129, 0.35);
+    }
+    .node-card.pulse-amber {
+      border-color: #f59e0b !important;
+      box-shadow: 0 0 22px rgba(245, 158, 11, 0.35);
+    }
+    .node-card.pulse-indigo {
+      border-color: #818cf8 !important;
+      box-shadow: 0 0 22px rgba(129, 140, 248, 0.4);
+    }
+    .node-header {
+      border-bottom: 1px solid var(--border);
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .sparkbar {
+      display: flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 18px;
+    }
+    .sparkbar span {
+      flex: 1;
+      background: rgba(244, 63, 94, 0.45);
+      border-radius: 1px;
+      transition: height 0.25s ease;
+    }
+    #flowCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 5;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #07090f; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
+  </style>
+</head>
+<body class="grid-bg min-h-screen flex flex-col p-4 md:p-5 select-none">
+
+  <!-- Top Bar -->
+  <header class="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-800/80">
+    <div class="flex items-center gap-3">
+      <a href="/" class="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 transition">← Dashboard</a>
+      <div class="flex items-center gap-2">
+        <span class="text-rose-400 font-bold text-sm">⚡ ANTIGRAVITY // LIVE MISSION CONTROL</span>
+        <span class="text-[11px] text-slate-500 hidden sm:inline">SSE + Canvas2D Telemetry</span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2.5">
+      <span id="sseStatus" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-800/80 flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+        <span>SSE CONNESSO</span>
+      </span>
+      <button onclick="triggerDemoBurst()" class="px-3 py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold transition shadow-lg shadow-rose-600/25 cursor-pointer">
+        ▶ Simula Burst
+      </button>
+      <button onclick="clearStats()" class="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 transition cursor-pointer">
+        Reset Contatori
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Topology Stage -->
+  <main id="stage" class="relative flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center py-2">
+    <canvas id="flowCanvas"></canvas>
+
+    <!-- LEFT COLUMN: Inputs & Context -->
+    <div class="lg:col-span-3 flex flex-col gap-4">
+      <div id="node-user" class="node-card">
+        <div class="node-header text-cyan-300 bg-cyan-950/20">
+          <span>user.prompt</span>
+          <span id="badge-user" class="text-[10px] text-cyan-400/80">IDLE</span>
+        </div>
+        <div class="p-3 text-[11px] space-y-1.5">
+          <div class="flex justify-between text-slate-400"><span>Richieste</span><span id="cnt-user" class="text-slate-100 font-bold">0</span></div>
+          <div class="flex justify-between text-slate-400"><span>Ultima sessione</span><span id="last-session" class="text-cyan-300 truncate max-w-[120px]">-</span></div>
+          <div class="sparkbar pt-1" id="spark-user"></div>
+        </div>
+      </div>
+
+      <div id="node-cache" class="node-card">
+        <div class="node-header text-emerald-300 bg-emerald-950/20">
+          <span>brain.cache</span>
+          <span class="text-[10px] text-emerald-400/80">PROMPT CACHE</span>
+        </div>
+        <div class="p-3 text-[11px] space-y-1.5">
+          <div class="flex justify-between text-slate-400"><span>Cache Read</span><span id="cnt-cache" class="text-emerald-300 font-bold">0 tok</span></div>
+          <div class="flex justify-between text-slate-400"><span>Hit Ratio</span><span id="ratio-cache" class="text-slate-200">-</span></div>
+          <div class="sparkbar pt-1" id="spark-cache"></div>
+        </div>
+      </div>
+
+      <div id="node-model" class="node-card">
+        <div class="node-header text-indigo-300 bg-indigo-950/20">
+          <span>model.router</span>
+          <span id="badge-model" class="text-[10px] text-indigo-400/80">READY</span>
+        </div>
+        <div class="p-3 text-[11px] space-y-1.5">
+          <div class="flex justify-between text-slate-400"><span>Modello</span><span id="active-model" class="text-indigo-300 font-bold truncate max-w-[140px]">-</span></div>
+          <div class="flex justify-between text-slate-400"><span>Turni AI</span><span id="cnt-model" class="text-slate-100 font-bold">0</span></div>
+          <div class="sparkbar pt-1" id="spark-model"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- CENTER SPINE: Orchestrator Bus -->
+    <div class="lg:col-span-4 flex flex-col items-center justify-center gap-4">
+      <div id="node-core" class="node-card w-full max-w-sm border-rose-900/60">
+        <div class="node-header text-rose-300 bg-rose-950/30">
+          <span>antigravity.core // BUS</span>
+          <span id="badge-core" class="text-[10px] px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60">ONLINE</span>
+        </div>
+        <div class="p-4 text-xs space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <div class="bg-slate-950/70 border border-slate-800 rounded p-2">
+              <div class="text-[10px] text-slate-500">INPUT TOKENS</div>
+              <div id="core-in" class="text-sm font-bold text-cyan-300">0</div>
+            </div>
+            <div class="bg-slate-950/70 border border-slate-800 rounded p-2">
+              <div class="text-[10px] text-slate-500">OUTPUT TOKENS</div>
+              <div id="core-out" class="text-sm font-bold text-rose-300">0</div>
+            </div>
+          </div>
+          <div class="flex justify-between text-[11px] text-slate-400 pt-1">
+            <span>Pacchetti in transito</span>
+            <span id="core-inflight" class="text-amber-300 font-bold">0</span>
+          </div>
+          <div class="flex justify-between text-[11px] text-slate-400">
+            <span>Eventi totali stream</span>
+            <span id="core-events" class="text-slate-100 font-bold">0</span>
+          </div>
+          <div class="sparkbar pt-1" id="spark-core"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT COLUMN: Execution & Output -->
+    <div class="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div id="node-fs" class="node-card">
+        <div class="node-header text-amber-300 bg-amber-950/20">
+          <span>tools.fs</span>
+          <span class="text-[10px] text-amber-400/80">READ / EDIT / WRITE</span>
+        </div>
+        <div class="p-3 text-[11px] space-y-1.5">
+          <div class="flex justify-between text-slate-400"><span>Chiamate</span><span id="cnt-fs" class="text-slate-100 font-bold">0</span></div>
+          <div class="flex justify-between text-slate-400"><span>Ultimo tool</span><span id="last-fs" class="text-amber-300">-</span></div>
+          <div class="sparkbar pt-1" id="spark-fs"></div>
+        </div>
+      </div>
+
+      <div id="node-shell" class="node-card">
+        <div class="node-header text-rose-300 bg-rose-950/20">
+          <span>tools.shell</span>
+          <span class="text-[10px] text-rose-400/80">CMD / TASK</span>
+        </div>
+        <div class="p-3 text-[11px] space-y-1.5">
+          <div class="flex justify-between text-slate-400"><span>Esecuzioni</span><span id="cnt-shell" class="text-slate-100 font-bold">0</span></div>
+          <div class="flex justify-between text-slate-400"><span>Ultimo tool</span><span id="last-shell" class="text-rose-300">-</span></div>
+          <div class="sparkbar pt-1" id="spark-shell"></div>
+        </div>
+      </div>
+
+      <div id="node-web" class="node-card">
+        <div class="node-header text-cyan-300 bg-cyan-950/20">
+          <span>tools.web_mcp</span>
+          <span class="text-[10px] text-cyan-400/80">WEB / MCP</span>
+        </div>
+        <div class="p-3 text-[11px] space-y-1.5">
+          <div class="flex justify-between text-slate-400"><span>Chiamate</span><span id="cnt-web" class="text-slate-100 font-bold">0</span></div>
+          <div class="flex justify-between text-slate-400"><span>Ultimo tool</span><span id="last-web" class="text-cyan-300">-</span></div>
+          <div class="sparkbar pt-1" id="spark-web"></div>
+        </div>
+      </div>
+
+      <div id="node-subagent" class="node-card">
+        <div class="node-header text-indigo-300 bg-indigo-950/20">
+          <span>agents.sub</span>
+          <span class="text-[10px] text-indigo-400/80">SUBAGENT / SWARM</span>
+        </div>
+        <div class="p-3 text-[11px] space-y-1.5">
+          <div class="flex justify-between text-slate-400"><span>Messaggi</span><span id="cnt-subagent" class="text-slate-100 font-bold">0</span></div>
+          <div class="flex justify-between text-slate-400"><span>Ultimo</span><span id="last-subagent" class="text-indigo-300">-</span></div>
+          <div class="sparkbar pt-1" id="spark-subagent"></div>
+        </div>
+      </div>
+
+      <div id="node-output" class="node-card sm:col-span-2">
+        <div class="node-header text-emerald-300 bg-emerald-950/20">
+          <span>output.stream // RESPONSE</span>
+          <span id="badge-output" class="text-[10px] text-emerald-400/80">DELIVERED</span>
+        </div>
+        <div class="p-3 text-[11px] flex flex-wrap items-center justify-between gap-3">
+          <div><span class="text-slate-400">Risposte finali: </span><span id="cnt-output" class="text-emerald-300 font-bold">0</span></div>
+          <div><span class="text-slate-400">Ultimo evento: </span><span id="last-output" class="text-slate-200">-</span></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Bottom Run Log -->
+  <footer class="mt-4 node-card">
+    <div class="node-header text-slate-300 bg-slate-950/60">
+      <span>RUN LOG // LIVE TELEMETRY</span>
+      <span class="text-[10px] text-slate-500">ultimi 18 eventi</span>
+    </div>
+    <div id="runLog" class="p-3 h-36 overflow-y-auto text-[11px] space-y-1 font-mono">
+      <div class="text-slate-500">In attesa di eventi dal Brain locale... (premi "Simula Burst" per testare subito)</div>
+    </div>
+  </footer>
+
+  <script>
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('flowCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const LINKS = [
+      ['node-user', 'node-core'],
+      ['node-cache', 'node-core'],
+      ['node-model', 'node-core'],
+      ['node-core', 'node-fs'],
+      ['node-core', 'node-shell'],
+      ['node-core', 'node-web'],
+      ['node-core', 'node-subagent'],
+      ['node-core', 'node-output']
+    ];
+
+    const SPARK_IDS = ['user', 'cache', 'model', 'core', 'fs', 'shell', 'web', 'subagent'];
+    const sparkData = {};
+    SPARK_IDS.forEach(id => {
+      sparkData[id] = new Array(16).fill(2);
+      const el = document.getElementById('spark-' + id);
+      if (el) el.innerHTML = sparkData[id].map(() => '<span style="height:10%"></span>').join('');
+    });
+
+    function pushSpark(id, val) {
+      const arr = sparkData[id];
+      if (!arr) return;
+      arr.shift();
+      arr.push(Math.max(2, Math.min(100, val)));
+      const el = document.getElementById('spark-' + id);
+      if (!el) return;
+      const bars = el.children;
+      for (let i = 0; i < bars.length; i++) {
+        bars[i].style.height = arr[i] + '%';
+      }
+    }
+
+    const stats = {
+      user: 0, cache: 0, model: 0, fs: 0, shell: 0, web: 0, subagent: 0, output: 0,
+      inTok: 0, outTok: 0, events: 0
+    };
+
+    const particles = [];
+    let pathsCache = [];
+
+    function resizeCanvas() {
+      const rect = stage.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      computePaths();
+    }
+
+    function getAnchor(nodeId, side) {
+      const el = document.getElementById(nodeId);
+      const sRect = stage.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const x = side === 'right' ? (r.right - sRect.left) : side === 'left' ? (r.left - sRect.left) : (r.left - sRect.left + r.width / 2);
+      const y = r.top - sRect.top + r.height / 2;
+      return { x, y };
+    }
+
+    function computePaths() {
+      pathsCache = LINKS.map(([fromId, toId]) => {
+        const fromEl = document.getElementById(fromId);
+        const toEl = document.getElementById(toId);
+        const fr = fromEl.getBoundingClientRect();
+        const tr = toEl.getBoundingClientRect();
+        const forward = fr.left <= tr.left;
+        const p0 = getAnchor(fromId, forward ? 'right' : 'left');
+        const p3 = getAnchor(toId, forward ? 'left' : 'right');
+        const dx = Math.max(40, Math.abs(p3.x - p0.x) * 0.5);
+        const p1 = { x: p0.x + (forward ? dx : -dx), y: p0.y };
+        const p2 = { x: p3.x - (forward ? dx : -dx), y: p3.y };
+        return { fromId, toId, p0, p1, p2, p3 };
+      });
+    }
+
+    function cubicPoint(p0, p1, p2, p3, t) {
+      const u = 1 - t;
+      const tt = t * t;
+      const uu = u * u;
+      const uuu = uu * u;
+      const ttt = tt * t;
+      return {
+        x: uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x,
+        y: uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y
+      };
+    }
+
+    function pulseNode(nodeId, colorName) {
+      const el = document.getElementById(nodeId);
+      if (!el) return;
+      const cls = 'pulse-' + colorName;
+      el.classList.add(cls);
+      clearTimeout(el._pulseTimer);
+      el._pulseTimer = setTimeout(() => el.classList.remove(cls), 380);
+    }
+
+    function spawnPacket(fromId, toId, colorHex, colorName, size = 4, speed = 0.022, reverse = false) {
+      const link = pathsCache.find(l => l.fromId === fromId && l.toId === toId)
+        || pathsCache.find(l => l.fromId === toId && l.toId === fromId);
+      if (!link) return;
+      const isDirect = link.fromId === fromId && !reverse;
+      particles.push({
+        link,
+        reverse: !isDirect,
+        t: 0,
+        speed: speed + Math.random() * 0.008,
+        color: colorHex,
+        colorName,
+        size,
+        targetId: toId
+      });
+    }
+
+    function renderLoop() {
+      const w = canvas.width / (window.devicePixelRatio || 1);
+      const h = canvas.height / (window.devicePixelRatio || 1);
+      ctx.clearRect(0, 0, w, h);
+
+      // Draw static Bezier cables
+      for (const l of pathsCache) {
+        ctx.beginPath();
+        ctx.moveTo(l.p0.x, l.p0.y);
+        ctx.bezierCurveTo(l.p1.x, l.p1.y, l.p2.x, l.p2.y, l.p3.x, l.p3.y);
+        ctx.strokeStyle = 'rgba(71, 85, 105, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // Draw moving packets
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.t += p.speed;
+        if (p.t >= 1) {
+          pulseNode(p.targetId, p.colorName);
+          particles.splice(i, 1);
+          continue;
+        }
+        const tt = p.reverse ? (1 - p.t) : p.t;
+        const { p0, p1, p2, p3 } = p.link;
+
+        // Trail
+        for (let k = 4; k >= 1; k--) {
+          const trailT = p.reverse ? Math.min(1, tt + k * 0.03) : Math.max(0, tt - k * 0.03);
+          const tp = cubicPoint(p0, p1, p2, p3, trailT);
+          ctx.beginPath();
+          ctx.arc(tp.x, tp.y, Math.max(1.2, p.size - k * 0.6), 0, Math.PI * 2);
+          ctx.fillStyle = p.color;
+          ctx.globalAlpha = 0.16 * (5 - k);
+          ctx.fill();
+        }
+
+        // Core glowing head
+        const pos = cubicPoint(p0, p1, p2, p3, tt);
+        ctx.globalAlpha = 1;
+        ctx.save();
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, p.size, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, p.size * 0.75, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      document.getElementById('core-inflight').textContent = particles.length;
+      requestAnimationFrame(renderLoop);
+    }
+
+    function fmtTok(n) {
+      if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+      if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+      return String(n);
+    }
+
+    function appendLog(tag, msg, colorClass = 'text-slate-300') {
+      const log = document.getElementById('runLog');
+      if (log.children.length === 1 && log.children[0].textContent.includes('In attesa')) {
+        log.innerHTML = '';
+      }
+      const now = new Date().toLocaleTimeString('it-IT', { hour12: false });
+      const row = document.createElement('div');
+      row.className = 'flex items-center gap-2 border-b border-slate-900/80 pb-0.5';
+      row.innerHTML = `<span class="text-slate-600">${now}</span> <span class="px-1.5 rounded bg-slate-900 ${colorClass} font-bold">${tag}</span> <span class="text-slate-300 truncate">${msg}</span>`;
+      log.prepend(row);
+      while (log.children.length > 18) log.removeChild(log.lastChild);
+    }
+
+    function mapToolNode(toolName) {
+      const t = (toolName || '').toLowerCase();
+      if (t.includes('read_file') || t.includes('edit_file') || t.includes('write_file') || t.includes('file')) {
+        return { node: 'node-fs', key: 'fs', color: '#f59e0b', cname: 'amber' };
+      }
+      if (t.includes('command') || t.includes('task') || t.includes('schedule')) {
+        return { node: 'node-shell', key: 'shell', color: '#f43f5e', cname: 'rose' };
+      }
+      if (t.includes('subagent') || t.includes('swarm') || t.includes('message')) {
+        return { node: 'node-subagent', key: 'subagent', color: '#818cf8', cname: 'indigo' };
+      }
+      return { node: 'node-web', key: 'web', color: '#22d3ee', cname: 'cyan' };
+    }
+
+    function handleEvent(ev) {
+      stats.events++;
+      document.getElementById('core-events').textContent = stats.events;
+
+      if (ev.session) {
+        document.getElementById('last-session').textContent = ev.session.slice(0, 8);
+      }
+
+      if (ev.type === 'user_input') {
+        stats.user++;
+        document.getElementById('cnt-user').textContent = stats.user;
+        document.getElementById('badge-user').textContent = 'ACTIVE';
+        pushSpark('user', 85);
+        pushSpark('core', 70);
+        spawnPacket('node-user', 'node-core', '#22d3ee', 'cyan', 5, 0.025);
+        appendLog('USER', `Nuovo prompt su sessione ${(ev.session || '-').slice(0, 8)}`, 'text-cyan-400');
+      } else if (ev.type === 'model_turn') {
+        stats.model++;
+        stats.inTok += ev.input_tokens || 0;
+        stats.outTok += ev.output_tokens || 0;
+        stats.cache += ev.cache_tokens || 0;
+
+        document.getElementById('cnt-model').textContent = stats.model;
+        if (ev.model) document.getElementById('active-model').textContent = ev.model;
+        document.getElementById('core-in').textContent = fmtTok(stats.inTok);
+        document.getElementById('core-out').textContent = fmtTok(stats.outTok);
+        document.getElementById('cnt-cache').textContent = fmtTok(stats.cache) + ' tok';
+        const totalIn = stats.inTok + stats.cache;
+        if (totalIn > 0) {
+          document.getElementById('ratio-cache').textContent = ((stats.cache / totalIn) * 100).toFixed(0) + '%';
+        }
+
+        const size = Math.min(7, 3.5 + ((ev.output_tokens || 200) / 500));
+        spawnPacket('node-model', 'node-core', '#818cf8', 'indigo', size, 0.022);
+        if ((ev.cache_tokens || 0) > 0) {
+          spawnPacket('node-cache', 'node-core', '#10b981', 'emerald', 4.5, 0.028);
+          pushSpark('cache', 80);
+        }
+        pushSpark('model', 90);
+        pushSpark('core', 85);
+
+        if (!ev.has_tools) {
+          stats.output++;
+          document.getElementById('cnt-output').textContent = stats.output;
+          document.getElementById('last-output').textContent = `${ev.output_tokens || 0} out tok`;
+          setTimeout(() => spawnPacket('node-core', 'node-output', '#10b981', 'emerald', 5, 0.024), 180);
+          appendLog('REPLY', `${ev.model || 'model'} -> ${ev.output_tokens || 0} output tokens`, 'text-emerald-400');
+        } else {
+          appendLog('THINK', `${ev.model || 'model'} (${fmtTok(ev.input_tokens || 0)} in / ${fmtTok(ev.cache_tokens || 0)} cache)`, 'text-indigo-400');
+        }
+      } else if (ev.type === 'tool_call') {
+        const m = mapToolNode(ev.tool);
+        stats[m.key]++;
+        document.getElementById('cnt-' + m.key).textContent = stats[m.key];
+        document.getElementById('last-' + m.key).textContent = ev.tool;
+        pushSpark(m.key, 95);
+        pushSpark('core', 65);
+        spawnPacket('node-core', m.node, m.color, m.cname, 4.5, 0.026);
+        appendLog('TOOL', `core -> ${ev.tool}`, 'text-amber-300');
+      } else if (ev.type === 'tool_result') {
+        const m = mapToolNode(ev.tool || '');
+        spawnPacket(m.node, 'node-core', '#10b981', 'emerald', 3.5, 0.028);
+        appendLog('RESULT', `${ev.tool || 'tool'} -> core`, 'text-emerald-300');
+      }
+    }
+
+    function clearStats() {
+      Object.keys(stats).forEach(k => stats[k] = 0);
+      ['user', 'model', 'fs', 'shell', 'web', 'subagent', 'output'].forEach(k => {
+        const el = document.getElementById('cnt-' + k);
+        if (el) el.textContent = '0';
+      });
+      document.getElementById('cnt-cache').textContent = '0 tok';
+      document.getElementById('ratio-cache').textContent = '-';
+      document.getElementById('core-in').textContent = '0';
+      document.getElementById('core-out').textContent = '0';
+      document.getElementById('core-events').textContent = '0';
+    }
+
+    function triggerDemoBurst() {
+      const seq = [
+        [0, { type: 'user_input', session: 'demo-live-01' }],
+        [220, { type: 'model_turn', model: 'gemini-4-hydrogen', input_tokens: 4200, cache_tokens: 18500, output_tokens: 310, has_tools: true }],
+        [450, { type: 'tool_call', tool: 'read_file' }],
+        [600, { type: 'tool_call', tool: 'run_command' }],
+        [950, { type: 'tool_result', tool: 'read_file' }],
+        [1150, { type: 'tool_result', tool: 'run_command' }],
+        [1400, { type: 'model_turn', model: 'gemini-4-hydrogen', input_tokens: 2100, cache_tokens: 22000, output_tokens: 480, has_tools: true }],
+        [1650, { type: 'tool_call', tool: 'edit_file' }],
+        [1750, { type: 'tool_call', tool: 'invoke_subagent' }],
+        [2150, { type: 'tool_result', tool: 'edit_file' }],
+        [2400, { type: 'model_turn', model: 'gemini-4-hydrogen', input_tokens: 1400, cache_tokens: 24500, output_tokens: 690, has_tools: false }]
+      ];
+      seq.forEach(([delay, ev]) => setTimeout(() => handleEvent(ev), delay));
+    }
+
+    function connectSSE() {
+      const badge = document.getElementById('sseStatus');
+      const es = new EventSource('/api/events');
+      es.onopen = () => {
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span><span>SSE CONNESSO</span>';
+      };
+      es.onmessage = (e) => {
+        try {
+          const ev = JSON.parse(e.data);
+          if (ev.type && ev.type !== 'hello') handleEvent(ev);
+        } catch (_) {}
+      };
+      es.onerror = () => {
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>RICONNESSIONE...</span>';
+      };
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+    requestAnimationFrame(renderLoop);
+    connectSSE();
+  </script>
+</body>
+</html>

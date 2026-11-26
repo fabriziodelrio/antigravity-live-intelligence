@@ -8,12 +8,14 @@ La dashboard interroga /api/stats ogni 3 secondi o al click su 'Aggiorna'.
 import os
 import sys
 import json
+import time
 import sqlite3
 import re
 import datetime
 import http.server
 import socketserver
 import webbrowser
+from urllib.parse import urlparse, parse_qs
 from collections import defaultdict
 
 if sys.platform == "win32":
@@ -191,6 +193,8 @@ def collect_data(limit=250):
             "title": title or "Senza Titolo",
             "date": formatted_date,
             "day": day_key,
+            "week": week_key,
+            "month": month_key,
             "is_today": is_today,
             "is_recent_48h": is_recent_48h,
             "project": project,
@@ -318,6 +322,7 @@ INDEX_HTML = """<!DOCTYPE html>
       <span id="liveBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800 flex items-center gap-2">
         <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> <span id="liveStatusText">LIVE ATTIVO</span>
       </span>
+      <a href="/flow" class="px-3 py-2 bg-rose-600/90 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition shadow-lg shadow-rose-600/25 flex items-center gap-1.5">⚡ Live Flow</a>
       <button id="langBtn" onclick="toggleLang()" title="Language / Lingua" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-darkborder rounded-lg text-xs font-bold transition">IT | EN</button>
       <button onclick="fetchData()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm font-medium transition shadow-lg shadow-indigo-600/30 flex items-center gap-2">
         <svg id="refreshIcon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
@@ -437,6 +442,7 @@ INDEX_HTML = """<!DOCTYPE html>
             <th class="py-2.5 px-2.5 text-right w-24">Input</th>
             <th class="py-2.5 px-2.5 text-right w-24">Output</th>
             <th class="py-2.5 px-3 text-right w-28">Cache Read</th>
+            <th class="py-2.5 px-2 text-center w-16">MD</th>
           </tr>
         </thead>
         <tbody id="sessionsTbody" class="divide-y divide-darkborder text-slate-300"></tbody>
@@ -471,6 +477,7 @@ INDEX_HTML = """<!DOCTYPE html>
             <th class="py-2.5 px-3 text-right">Output Tok</th>
             <th class="py-2.5 px-4 text-right">Cache Read</th>
             <th class="py-2.5 px-4 w-48">Volume Input</th>
+            <th class="py-2.5 px-3 text-right w-20">Export</th>
           </tr>
         </thead>
         <tbody id="periodTbody" class="divide-y divide-darkborder text-slate-300"></tbody>
@@ -557,7 +564,10 @@ INDEX_HTML = """<!DOCTYPE html>
       "Compattata": "Compacted",
       "Nessun dato nel periodo": "No data for this period",
       "Nessuna sessione trovata per questo filtro": "No sessions found for this filter",
-      "Sessioni storiche compattate da Antigravity:": "Historical sessions compacted by Antigravity:"
+      "Sessioni storiche compattate da Antigravity:": "Historical sessions compacted by Antigravity:",
+      "Salva conversazione pulita in Markdown": "Save clean conversation as Markdown",
+      "Scarica tutte le chat pulite del periodo": "Download all clean chats for this period",
+      "Scarica tutte le chat pulite del progetto": "Download all clean chats for this project"
     };
     let lang = localStorage.getItem("agy_lang") || ((navigator.language || "en").toLowerCase().startsWith("it") ? "it" : "en");
     const t = s => (lang === "en" && EN[s]) || s;
@@ -723,10 +733,15 @@ INDEX_HTML = """<!DOCTYPE html>
                 <div class="bg-blue-500 h-1.5 rounded-full" style="width: ${pct}%"></div>
               </div>
             </td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap">
+              ${stat.active > 0
+                ? `<a href="/api/export-md?period=${encodeURIComponent(currentPeriod)}&key=${encodeURIComponent(label)}" download title="${t('Scarica tutte le chat pulite del periodo')}" class="px-2 py-1 rounded bg-slate-800 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-slate-700 hover:border-indigo-500 text-[10px] font-semibold transition">⬇ MD</a>`
+                : '<span class="text-slate-600">-</span>'}
+            </td>
           </tr>
         `;
       });
-      tbody.innerHTML = html || '<tr><td colspan="8" class="py-6 text-center text-slate-500">' + t('Nessun dato nel periodo') + '</td></tr>';
+      tbody.innerHTML = html || '<tr><td colspan="9" class="py-6 text-center text-slate-500">' + t('Nessun dato nel periodo') + '</td></tr>';
     }
 
     function renderTable() {
@@ -771,11 +786,14 @@ INDEX_HTML = """<!DOCTYPE html>
               <td class="py-2 px-2.5 text-right font-mono text-blue-400">${in_fmt}</td>
               <td class="py-2 px-2.5 text-right font-mono text-purple-400">${out_fmt}</td>
               <td class="py-2 px-3 text-right font-mono text-emerald-400">${cache_fmt}</td>
+              <td class="py-2 px-2 text-center whitespace-nowrap">${s.is_active
+                ? `<a href="/api/export-md?id=${encodeURIComponent(s.id)}" download title="${t('Salva conversazione pulita in Markdown')}" class="px-2 py-0.5 rounded bg-indigo-950/80 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-800/80 text-[10px] font-bold transition">⬇ MD</a>`
+                : '<span class="text-slate-600">-</span>'}</td>
             </tr>
           `;
         }
       });
-      tbody.innerHTML = html || '<tr><td colspan="10" class="py-6 text-center text-slate-500">' + t('Nessuna sessione trovata per questo filtro') + '</td></tr>';
+      tbody.innerHTML = html || '<tr><td colspan="11" class="py-6 text-center text-slate-500">' + t('Nessuna sessione trovata per questo filtro') + '</td></tr>';
     }
 
     async function fetchData() {
@@ -830,11 +848,14 @@ INDEX_HTML = """<!DOCTYPE html>
         projSorted.forEach(([pName, pStat]) => {
           const pct = ((pStat.count / maxProjCount) * 100).toFixed(1);
           const inFmt = pStat.in > 0 ? `${formatTokens(pStat.in)} in-tok` : t('storico');
+          const mdBtn = pStat.active > 0
+            ? `<a href="/api/export-md?project=${encodeURIComponent(pName)}" download title="${t('Scarica tutte le chat pulite del progetto')}" class="ml-1.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-slate-700 hover:border-indigo-500 text-[10px] font-semibold transition">⬇ MD</a>`
+            : '';
           projHtml += `
             <div>
-              <div class="flex justify-between text-xs mb-1">
+              <div class="flex justify-between items-center text-xs mb-1">
                 <span class="font-medium text-slate-300">${pName}</span>
-                <span class="text-slate-400">${pStat.count} ${t('sess.')} • ${inFmt}</span>
+                <span class="text-slate-400 flex items-center">${pStat.count} ${t('sess.')} • ${inFmt}${mdBtn}</span>
               </div>
               <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
                 <div class="bg-indigo-500 h-1.5 rounded-full" style="width: ${pct}%"></div>
@@ -887,9 +908,273 @@ INDEX_HTML = """<!DOCTYPE html>
 </html>
 """
 
+def _get_recent_transcripts(limit=5):
+    files = []
+    if not os.path.isdir(BRAIN_DIR):
+        return files
+    try:
+        for entry in os.scandir(BRAIN_DIR):
+            if not entry.is_dir():
+                continue
+            p = os.path.join(entry.path, ".system_generated", "logs", "transcript.jsonl")
+            if os.path.isfile(p):
+                try:
+                    files.append((os.path.getmtime(p), entry.name, p))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    files.sort(key=lambda x: x[0], reverse=True)
+    return [(sid, p) for _, sid, p in files[:limit]]
+
+def _parse_transcript_line_to_events(session_id, raw_line):
+    events = []
+    try:
+        data = json.loads(raw_line)
+    except Exception:
+        return events
+    etype = data.get("type", "")
+    if etype == "USER_INPUT":
+        events.append({"type": "user_input", "session": session_id})
+    elif etype == "PLANNER_RESPONSE":
+        tcalls = data.get("tool_calls") or []
+        events.append({
+            "type": "model_turn",
+            "session": session_id,
+            "model": data.get("model", ""),
+            "input_tokens": data.get("input_tokens", 0),
+            "output_tokens": data.get("output_tokens", 0),
+            "cache_tokens": data.get("cache_read_tokens", 0),
+            "has_tools": len(tcalls) > 0,
+        })
+        for tc in tcalls:
+            if isinstance(tc, dict) and tc.get("name"):
+                events.append({
+                    "type": "tool_call",
+                    "session": session_id,
+                    "tool": tc.get("name"),
+                })
+    elif etype == "GENERIC" and data.get("source") == "MODEL":
+        events.append({
+            "type": "tool_result",
+            "session": session_id,
+            "tool": "tool",
+        })
+    return events
+
+def _safe_slug(text, fallback="session"):
+    s = re.sub(r"[^a-zA-Z0-9_-]+", "-", (text or "").strip().lower()).strip("-")
+    return (s[:48] or fallback)
+
+def _clean_user_text(raw):
+    if not raw:
+        return ""
+    m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", raw, flags=re.DOTALL)
+    if m:
+        return m.group(1).strip()
+    cleaned = re.sub(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", "", raw, flags=re.DOTALL)
+    cleaned = re.sub(r"<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>", "", cleaned, flags=re.DOTALL)
+    cleaned = re.sub(r"<SYSTEM_MESSAGE>.*?</SYSTEM_MESSAGE>", "", cleaned, flags=re.DOTALL)
+    return cleaned.strip()
+
+def _extract_transcript_turns(conversation_id):
+    if DEMO:
+        return [
+            ("user", "10:00", "Demo prompt: summarize today's workspace progress."),
+            ("assistant", "10:00", "Demo response: all services are running smoothly with 0 errors."),
+        ]
+    if not conversation_id or not re.fullmatch(r"[a-zA-Z0-9_-]{4,128}", conversation_id):
+        return None
+    logs_dir = os.path.join(BRAIN_DIR, conversation_id, ".system_generated", "logs")
+    full_path = os.path.join(logs_dir, "transcript_full.jsonl")
+    compact_path = os.path.join(logs_dir, "transcript.jsonl")
+    transcript_path = full_path if os.path.isfile(full_path) else compact_path
+    if not os.path.isfile(transcript_path):
+        return None
+
+    turns = []
+    try:
+        with open(transcript_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    data = json.loads(line)
+                except Exception:
+                    continue
+                etype = data.get("type", "")
+                ts = str(data.get("created_at", ""))[11:16]
+                if etype == "USER_INPUT":
+                    txt = _clean_user_text(data.get("content", ""))
+                    if txt:
+                        turns.append(("user", ts, txt))
+                elif etype == "PLANNER_RESPONSE":
+                    txt = (data.get("content") or "").strip()
+                    if txt:
+                        turns.append(("assistant", ts, txt))
+    except OSError:
+        return None
+    return turns
+
+def build_session_markdown(session_meta, include_frontmatter=True):
+    cid = session_meta["id"]
+    turns = _extract_transcript_turns(cid)
+    if turns is None:
+        return None
+
+    title = (session_meta.get("title") or "Untitled Session").replace("\n", " ").strip()
+    date_str = session_meta.get("date") or ""
+    project = session_meta.get("project") or ""
+    model = session_meta.get("model") or ""
+
+    parts = []
+    if include_frontmatter:
+        safe_title = title.replace('"', '\\"')
+        parts.append(
+            f"---\n"
+            f"id: {cid}\n"
+            f"title: \"{safe_title}\"\n"
+            f"date: \"{date_str}\"\n"
+            f"project: \"{project}\"\n"
+            f"model: \"{model}\"\n"
+            f"turns: {len(turns)}\n"
+            f"---\n"
+        )
+    parts.append(f"# {title}\n")
+    parts.append(f"> **Date:** {date_str} | **Project:** `{project}` | **Model:** `{model}` | **ID:** `{cid}`\n")
+
+    if not turns:
+        parts.append("_No clean dialogue turns found in this transcript._\n")
+    else:
+        for role, ts, text in turns:
+            who = "👤 User" if role == "user" else "🤖 Assistant"
+            ts_badge = f" ({ts})" if ts else ""
+            parts.append(f"### {who}{ts_badge}\n\n{text}\n")
+
+    return "\n".join(parts).strip() + "\n"
+
+def build_period_markdown(period, key, sessions):
+    field_map = {"daily": "day", "weekly": "week", "monthly": "month"}
+    field = field_map.get(period)
+    if not field or not key:
+        return None
+
+    matched = [s for s in sessions if s.get("is_active") and s.get(field) == key]
+    matched.sort(key=lambda s: s.get("date", ""))
+
+    header = [
+        f"---",
+        f"period: {period}",
+        f"key: \"{key}\"",
+        f"sessions: {len(matched)}",
+        f"exported_at: \"{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}\"",
+        f"---\n",
+        f"# Antigravity Clean Chat Digest — {key}\n",
+        f"> **{len(matched)}** active sessions exported (tool calls, terminal output & thinking logs stripped).\n",
+    ]
+
+    if not matched:
+        header.append("_No active sessions with transcripts found for this period._\n")
+        return "\n".join(header)
+
+    toc = ["## Index\n"]
+    bodies = []
+    for idx, s in enumerate(matched, 1):
+        toc.append(f"{idx}. **{s['date']}** — `{s['project']}` — {s['title']}")
+        md = build_session_markdown(s, include_frontmatter=False)
+        if md:
+            bodies.append(md.replace("# ", "## ", 1))
+
+    return "\n".join(header) + "\n" + "\n".join(toc) + "\n\n---\n\n" + "\n\n---\n\n".join(bodies) + "\n"
+
+def build_project_markdown(project_name, sessions):
+    if not project_name:
+        return None
+    matched = [s for s in sessions if s.get("is_active") and s.get("project") == project_name]
+    matched.sort(key=lambda s: s.get("date", ""))
+
+    header = [
+        f"---",
+        f"project: \"{project_name}\"",
+        f"sessions: {len(matched)}",
+        f"exported_at: \"{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}\"",
+        f"---\n",
+        f"# Antigravity Project Digest — {project_name}\n",
+        f"> **{len(matched)}** active sessions exported (tool calls, terminal output & thinking logs stripped).\n",
+    ]
+
+    if not matched:
+        header.append("_No active sessions with transcripts found for this project._\n")
+        return "\n".join(header)
+
+    toc = ["## Index\n"]
+    bodies = []
+    for idx, s in enumerate(matched, 1):
+        toc.append(f"{idx}. **{s['date']}** — {s['title']}")
+        md = build_session_markdown(s, include_frontmatter=False)
+        if md:
+            bodies.append(md.replace("# ", "## ", 1))
+
+    return "\n".join(header) + "\n" + "\n".join(toc) + "\n\n---\n\n" + "\n\n---\n\n".join(bodies) + "\n"
+
 class LiveHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/api/stats"):
+        if self.path.startswith("/api/export-md"):
+            try:
+                parsed = urlparse(self.path)
+                qs = parse_qs(parsed.query)
+                sessions, _ = collect_data(limit=500)
+
+                if "id" in qs and qs["id"]:
+                    cid = qs["id"][0]
+                    meta = next((s for s in sessions if s["id"] == cid), {
+                        "id": cid, "title": cid, "date": "", "project": "", "model": ""
+                    })
+                    md = build_session_markdown(meta, include_frontmatter=True)
+                    if md is None:
+                        self.send_response(404)
+                        self.end_headers()
+                        self.wfile.write(b"Transcript not found")
+                        return
+                    day_prefix = (meta.get("day") or datetime.datetime.now().strftime("%Y-%m-%d"))
+                    fname = f"{day_prefix}_{_safe_slug(meta.get('title'), cid[:8])}.md"
+                elif "period" in qs and "key" in qs:
+                    period = qs["period"][0]
+                    key = qs["key"][0]
+                    md = build_period_markdown(period, key, sessions)
+                    if md is None:
+                        self.send_response(400)
+                        self.end_headers()
+                        self.wfile.write(b"Invalid period/key")
+                        return
+                    fname = f"antigravity_{_safe_slug(key, period)}.md"
+                elif "project" in qs and qs["project"]:
+                    project_name = qs["project"][0]
+                    md = build_project_markdown(project_name, sessions)
+                    if md is None:
+                        self.send_response(400)
+                        self.end_headers()
+                        self.wfile.write(b"Invalid project")
+                        return
+                    fname = f"antigravity_project_{_safe_slug(project_name, 'project')}.md"
+                else:
+                    self.send_response(400)
+                    self.end_headers()
+                    self.wfile.write(b"Missing id, project, or period+key parameter")
+                    return
+
+                payload = md.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            except Exception as e:
+                self.send_response(500)
+                self.end_headers()
+                self.wfile.write(str(e).encode("utf-8"))
+        elif self.path.startswith("/api/stats"):
             try:
                 sessions, totals = collect_data(limit=250)
                 data = json.dumps({"sessions": sessions, "totals": totals})
@@ -902,6 +1187,97 @@ class LiveHandler(http.server.BaseHTTPRequestHandler):
                 self.send_response(500)
                 self.end_headers()
                 self.wfile.write(str(e).encode("utf-8"))
+        elif self.path.startswith("/api/events"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+
+            def send_ev(payload):
+                msg = f"data: {json.dumps(payload)}\n\n".encode("utf-8")
+                self.wfile.write(msg)
+                self.wfile.flush()
+
+            try:
+                send_ev({"type": "hello", "demo": DEMO})
+                offsets = {}
+                watched = _get_recent_transcripts(limit=5)
+                for idx, (sid, path) in enumerate(watched):
+                    try:
+                        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                            lines = f.readlines()
+                            offsets[path] = f.tell()
+                            if idx == 0 and lines:
+                                for line in lines[-4:]:
+                                    for ev in _parse_transcript_line_to_events(sid, line.strip()):
+                                        send_ev(ev)
+                    except OSError:
+                        pass
+
+                last_scan = time.time()
+                last_ping = time.time()
+                demo_tick = 0
+                while True:
+                    now = time.time()
+                    if DEMO and now - last_ping > 1.2:
+                        demo_tools = ["read_file", "run_command", "edit_file", "search_web", "invoke_subagent"]
+                        tname = demo_tools[demo_tick % len(demo_tools)]
+                        send_ev({"type": "model_turn", "session": "demo-01", "model": "gemini-4-hydrogen", "input_tokens": 1800, "cache_tokens": 14000, "output_tokens": 260, "has_tools": True})
+                        send_ev({"type": "tool_call", "session": "demo-01", "tool": tname})
+                        demo_tick += 1
+                        last_ping = now
+                    else:
+                        if now - last_scan > 3.0:
+                            watched = _get_recent_transcripts(limit=5)
+                            for sid, path in watched:
+                                if path not in offsets:
+                                    try:
+                                        offsets[path] = os.path.getsize(path)
+                                    except OSError:
+                                        offsets[path] = 0
+                            last_scan = now
+
+                        for sid, path in watched:
+                            try:
+                                size = os.path.getsize(path)
+                                prev = offsets.get(path, size)
+                                if size < prev:
+                                    prev = 0
+                                if size > prev:
+                                    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                                        f.seek(prev)
+                                        chunk = f.read()
+                                        offsets[path] = f.tell()
+                                    for line in chunk.splitlines():
+                                        if line.strip():
+                                            for ev in _parse_transcript_line_to_events(sid, line.strip()):
+                                                send_ev(ev)
+                            except OSError:
+                                pass
+
+                        if now - last_ping > 10.0:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+                            last_ping = now
+
+                    time.sleep(0.25)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+        elif self.path.startswith("/flow"):
+            flow_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flow.html")
+            if os.path.isfile(flow_path):
+                with open(flow_path, "rb") as f:
+                    content = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(content)
+            else:
+                self.send_response(404)
+                self.end_headers()
+                self.wfile.write(b"flow.html non trovato")
         else:
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
