@@ -31,16 +31,43 @@ DB_PATH = os.path.expanduser(r"~\.gemini\antigravity\conversation_summaries.db")
 BRAIN_DIR = os.path.expanduser(r"~\.gemini\antigravity\brain")
 CONVERSATIONS_DIR = os.path.expanduser(r"~\.gemini\antigravity\conversations")
 
-def parse_transcript(conversation_id):
+def _parse_iso_local(ts_str):
+    """Parsa timestamp ISO (UTC con Z/+00:00 o naive) e restituisce datetime locale naive."""
+    if not ts_str:
+        return None
+    s = str(ts_str).strip().replace(" ", "T")
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    # Tronca eventuali nanosecondi (>6 cifre decimali) per compatibilità Python <3.11
+    s = re.sub(r"(\.\d{6})\d+", r"\1", s)
+    dt = datetime.datetime.fromisoformat(s)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone().replace(tzinfo=None)
+    return dt
+
+def parse_transcript(conversation_id, now_dt=None):
     transcript_path = os.path.join(BRAIN_DIR, conversation_id, ".system_generated", "logs", "transcript.jsonl")
     if not os.path.exists(transcript_path):
         return None
     
+    if now_dt is None:
+        now_dt = datetime.datetime.now()
+    today_str = now_dt.strftime("%Y-%m-%d")
+
     in_tok = 0
     out_tok = 0
     cache_tok = 0
     tool_cnt = 0
     models = set()
+    by_day = defaultdict(lambda: {"steps": 0, "tools": 0, "in": 0, "out": 0, "cache": 0})
+    by_week = defaultdict(lambda: {"steps": 0, "tools": 0, "in": 0, "out": 0, "cache": 0})
+    by_month = defaultdict(lambda: {"steps": 0, "tools": 0, "in": 0, "out": 0, "cache": 0})
+    win = {
+        "h5": {"in": 0, "out": 0, "cache": 0, "tools": 0, "has_activity": False},
+        "today": {"in": 0, "out": 0, "cache": 0, "tools": 0, "has_activity": False},
+        "d7": {"in": 0, "out": 0, "cache": 0, "tools": 0, "has_activity": False},
+    }
+    has_step_ts = False
     
     try:
         with open(transcript_path, "r", encoding="utf-8", errors="ignore") as f:
@@ -49,13 +76,55 @@ def parse_transcript(conversation_id):
                     continue
                 try:
                     data = json.loads(line)
-                    in_tok += data.get("input_tokens", 0)
-                    out_tok += data.get("output_tokens", 0)
-                    cache_tok += data.get("cache_read_tokens", 0)
+                    s_in = data.get("input_tokens") or 0
+                    s_out = data.get("output_tokens") or 0
+                    s_cache = data.get("cache_read_tokens") or 0
+                    in_tok += s_in
+                    out_tok += s_out
+                    cache_tok += s_cache
                     
                     tcalls = data.get("tool_calls")
-                    if tcalls:
-                        tool_cnt += len(tcalls)
+                    s_tools = len(tcalls) if tcalls else 0
+                    tool_cnt += s_tools
+
+                    ts_raw = data.get("created_at")
+                    if ts_raw:
+                        try:
+                            sdt = _parse_iso_local(ts_raw)
+                            if sdt is not None:
+                                has_step_ts = True
+                                d_key = sdt.strftime("%Y-%m-%d")
+                                iso_y, iso_w, _ = sdt.isocalendar()
+                                w_key = f"{iso_y}-W{iso_w:02d}"
+                                m_key = sdt.strftime("%Y-%m")
+                                for bmap, k in ((by_day, d_key), (by_week, w_key), (by_month, m_key)):
+                                    b = bmap[k]
+                                    b["steps"] += 1
+                                    b["tools"] += s_tools
+                                    b["in"] += s_in
+                                    b["out"] += s_out
+                                    b["cache"] += s_cache
+                                age = (now_dt - sdt).total_seconds()
+                                if age <= 5 * 3600:
+                                    win["h5"]["has_activity"] = True
+                                    win["h5"]["in"] += s_in
+                                    win["h5"]["out"] += s_out
+                                    win["h5"]["cache"] += s_cache
+                                    win["h5"]["tools"] += s_tools
+                                if d_key == today_str:
+                                    win["today"]["has_activity"] = True
+                                    win["today"]["in"] += s_in
+                                    win["today"]["out"] += s_out
+                                    win["today"]["cache"] += s_cache
+                                    win["today"]["tools"] += s_tools
+                                if age <= 7 * 86400:
+                                    win["d7"]["has_activity"] = True
+                                    win["d7"]["in"] += s_in
+                                    win["d7"]["out"] += s_out
+                                    win["d7"]["cache"] += s_cache
+                                    win["d7"]["tools"] += s_tools
+                        except Exception:
+                            pass
                     
                     content = data.get("content", "")
                     if content and "Model Selection" in content:
@@ -81,7 +150,12 @@ def parse_transcript(conversation_id):
         "out_tokens": out_tok,
         "cache_tokens": cache_tok,
         "tool_calls": tool_cnt,
-        "models": list(models) if models else ["Gemini 3.8 Flash (Default)"]
+        "models": list(models) if models else ["Gemini 3.8 Flash (Default)"],
+        "has_step_ts": has_step_ts,
+        "by_day": dict(by_day),
+        "by_week": dict(by_week),
+        "by_month": dict(by_month),
+        "windows": win,
     }
 
 def clean_workspace(ws_uri):
@@ -146,8 +220,7 @@ def collect_data(limit=250):
         project = ws_uri if DEMO else clean_workspace(ws_uri)
         
         try:
-            dt_clean = last_mod.split(".")[0].replace("Z", "")
-            dt = datetime.datetime.fromisoformat(dt_clean)
+            dt = _parse_iso_local(last_mod)
             formatted_date = dt.strftime("%Y-%m-%d %H:%M")
             day_key = dt.strftime("%Y-%m-%d")
             iso_year, iso_week, _ = dt.isocalendar()
@@ -168,7 +241,7 @@ def collect_data(limit=250):
             is_5h = False
             is_7d = False
             
-        t_data = DEMO_T.get(cid) if DEMO else parse_transcript(cid)
+        t_data = DEMO_T.get(cid) if DEMO else parse_transcript(cid, now_dt)
         is_active = t_data is not None
         
         if is_active:
@@ -243,25 +316,47 @@ def collect_data(limit=250):
             bk["cache"] += cache_tok
             bk["tools"] += tool_cnt
 
-        for bucket_name, b_key in (("daily", day_key), ("weekly", week_key), ("monthly", month_key)):
-            b = totals[bucket_name][b_key]
-            b["count"] += 1
-            if is_active:
-                b["active"] += 1
-            b["steps"] += steps
-            b["tools"] += tool_cnt
-            b["in"] += in_tok
-            b["out"] += out_tok
-            b["cache"] += cache_tok
+        if is_active and t_data.get("has_step_ts"):
+            # Aggregazione esatta per timestamp di ogni singolo step (evita che riaprire/continuare una chat sposti i token di ieri su oggi)
+            for bucket_name, src_map in (("daily", t_data["by_day"]), ("weekly", t_data["by_week"]), ("monthly", t_data["by_month"])):
+                for b_key, sv in src_map.items():
+                    b = totals[bucket_name][b_key]
+                    b["count"] += 1
+                    b["active"] += 1
+                    b["steps"] += sv["steps"]
+                    b["tools"] += sv["tools"]
+                    b["in"] += sv["in"]
+                    b["out"] += sv["out"]
+                    b["cache"] += sv["cache"]
+            for w_key in ("h5", "today", "d7"):
+                sw = t_data["windows"][w_key]
+                if sw["has_activity"]:
+                    w = totals["windows"][w_key]
+                    w["count"] += 1
+                    w["in"] += sw["in"]
+                    w["out"] += sw["out"]
+                    w["cache"] += sw["cache"]
+                    w["tools"] += sw["tools"]
+        else:
+            for bucket_name, b_key in (("daily", day_key), ("weekly", week_key), ("monthly", month_key)):
+                b = totals[bucket_name][b_key]
+                b["count"] += 1
+                if is_active:
+                    b["active"] += 1
+                b["steps"] += steps
+                b["tools"] += tool_cnt
+                b["in"] += in_tok
+                b["out"] += out_tok
+                b["cache"] += cache_tok
 
-        for w_key, cond in (("h5", is_5h), ("today", is_today), ("d7", is_7d)):
-            if cond:
-                w = totals["windows"][w_key]
-                w["count"] += 1
-                w["in"] += in_tok
-                w["out"] += out_tok
-                w["cache"] += cache_tok
-                w["tools"] += tool_cnt
+            for w_key, cond in (("h5", is_5h), ("today", is_today), ("d7", is_7d)):
+                if cond:
+                    w = totals["windows"][w_key]
+                    w["count"] += 1
+                    w["in"] += in_tok
+                    w["out"] += out_tok
+                    w["cache"] += cache_tok
+                    w["tools"] += tool_cnt
 
     totals["active_sessions"] = active_sessions_count
     totals["archived_sessions"] = archived_sessions_count

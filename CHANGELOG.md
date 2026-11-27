@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.1] - 2026-11-27
+### Fixed
+- **Per-step timestamp aggregation (`created_at`):** daily, weekly, monthly, and rolling-window (`5h`, `Today`, `7d`) token counters now aggregate each transcript turn by its actual `created_at` timestamp instead of assigning the entire session history to `last_modified_time`. Reopening, closing, or resuming an older chat no longer inflates today's usage with previous days' tokens.
+- **Local timezone conversion:** UTC timestamps from `conversation_summaries.db` and `transcript.jsonl` are now converted to the machine's local timezone.
+
 ## [1.1.0] - 2026-11-26
 ### Added
 - **Clean Markdown Export (`⬇ MD` / `/api/export-md`):** one-click lossless export for a single session (`?id=`), a time period (`?period=daily|weekly|monthly&key=`), or an entire project (`?project=`).
