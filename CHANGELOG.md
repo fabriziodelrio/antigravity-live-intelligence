@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.2] - 2026-11-30
+### Fixed
+- **Counter Since Reset (`?since=`):** replaced the `localStorage` global-totals subtraction (which could stall at `+0` once the 250-session sliding window rotated out older high-token sessions) with exact server-side per-step `created_at >= since` aggregation via `/api/stats?since=<ms>`.
+
+### Changed
+- **Model buckets:** removed the deprecated `Argon` bucket from the Counter Since Reset and backend bucket aggregation, switching the card layout to 2 columns (`Gemini` and `Claude/GPT`).
+
 ## [1.1.1] - 2026-11-27
 ### Fixed
 - **Per-step timestamp aggregation (`created_at`):** daily, weekly, monthly, and rolling-window (`5h`, `Today`, `7d`) token counters now aggregate each transcript turn by its actual `created_at` timestamp instead of assigning the entire session history to `last_modified_time`. Reopening, closing, or resuming an older chat no longer inflates today's usage with previous days' tokens.

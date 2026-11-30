@@ -45,7 +45,7 @@ def _parse_iso_local(ts_str):
         dt = dt.astimezone().replace(tzinfo=None)
     return dt
 
-def parse_transcript(conversation_id, now_dt=None):
+def parse_transcript(conversation_id, now_dt=None, since_dt=None):
     transcript_path = os.path.join(BRAIN_DIR, conversation_id, ".system_generated", "logs", "transcript.jsonl")
     if not os.path.exists(transcript_path):
         return None
@@ -66,6 +66,7 @@ def parse_transcript(conversation_id, now_dt=None):
         "h5": {"in": 0, "out": 0, "cache": 0, "tools": 0, "has_activity": False},
         "today": {"in": 0, "out": 0, "cache": 0, "tools": 0, "has_activity": False},
         "d7": {"in": 0, "out": 0, "cache": 0, "tools": 0, "has_activity": False},
+        "since": {"in": 0, "out": 0, "cache": 0, "tools": 0, "has_activity": False},
     }
     has_step_ts = False
     
@@ -123,6 +124,12 @@ def parse_transcript(conversation_id, now_dt=None):
                                     win["d7"]["out"] += s_out
                                     win["d7"]["cache"] += s_cache
                                     win["d7"]["tools"] += s_tools
+                                if since_dt is not None and sdt >= since_dt:
+                                    win["since"]["has_activity"] = True
+                                    win["since"]["in"] += s_in
+                                    win["since"]["out"] += s_out
+                                    win["since"]["cache"] += s_cache
+                                    win["since"]["tools"] += s_tools
                         except Exception:
                             pass
                     
@@ -165,7 +172,7 @@ def clean_workspace(ws_uri):
     clean = clean.split("/")[-1]
     return clean or "Globale"
 
-def collect_data(limit=250):
+def collect_data(limit=250, since_dt=None):
     if DEMO:
         from demo_data import demo_rows
         rows = demo_rows(DEMO_T)
@@ -204,10 +211,16 @@ def collect_data(limit=250):
             "h5": {"count": 0, "in": 0, "out": 0, "cache": 0, "tools": 0},
             "today": {"count": 0, "in": 0, "out": 0, "cache": 0, "tools": 0},
             "d7": {"count": 0, "in": 0, "out": 0, "cache": 0, "tools": 0},
+            "since": {
+                "count": 0, "in": 0, "out": 0, "cache": 0, "tools": 0,
+                "by_bucket": {
+                    "gemini": {"in": 0, "out": 0},
+                    "claude_gpt": {"in": 0, "out": 0},
+                },
+            },
         },
         "by_bucket": {
             "gemini": {"in": 0, "out": 0, "cache": 0, "tools": 0},
-            "argon": {"in": 0, "out": 0, "cache": 0, "tools": 0},
             "claude_gpt": {"in": 0, "out": 0, "cache": 0, "tools": 0},
         },
     }
@@ -241,7 +254,7 @@ def collect_data(limit=250):
             is_5h = False
             is_7d = False
             
-        t_data = DEMO_T.get(cid) if DEMO else parse_transcript(cid, now_dt)
+        t_data = DEMO_T.get(cid) if DEMO else parse_transcript(cid, now_dt, since_dt)
         is_active = t_data is not None
         
         if is_active:
@@ -304,9 +317,7 @@ def collect_data(limit=250):
                 m_stat["out"] += out_tok
 
             m_low = model_str.lower()
-            if "argon" in m_low:
-                b_cat = "argon"
-            elif "claude" in m_low or "gpt" in m_low:
+            if "claude" in m_low or "gpt" in m_low:
                 b_cat = "claude_gpt"
             else:
                 b_cat = "gemini"
@@ -328,7 +339,7 @@ def collect_data(limit=250):
                     b["in"] += sv["in"]
                     b["out"] += sv["out"]
                     b["cache"] += sv["cache"]
-            for w_key in ("h5", "today", "d7"):
+            for w_key in ("h5", "today", "d7", "since"):
                 sw = t_data["windows"][w_key]
                 if sw["has_activity"]:
                     w = totals["windows"][w_key]
@@ -337,6 +348,9 @@ def collect_data(limit=250):
                     w["out"] += sw["out"]
                     w["cache"] += sw["cache"]
                     w["tools"] += sw["tools"]
+                    if w_key == "since":
+                        w["by_bucket"][b_cat]["in"] += sw["in"]
+                        w["by_bucket"][b_cat]["out"] += sw["out"]
         else:
             for bucket_name, b_key in (("daily", day_key), ("weekly", week_key), ("monthly", month_key)):
                 b = totals[bucket_name][b_key]
@@ -476,7 +490,7 @@ INDEX_HTML = """<!DOCTYPE html>
           <div id="winDeltaCache" class="text-[10px] text-emerald-400">-</div>
         </div>
       </div>
-      <div id="winDeltaBuckets" class="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-slate-800 text-[10px] font-mono"></div>
+      <div id="winDeltaBuckets" class="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-slate-800 text-[10px] font-mono"></div>
     </div>
     <div class="bg-darkcard border border-darkborder rounded-xl px-4 py-3 flex items-center justify-between">
       <div>
@@ -711,69 +725,53 @@ INDEX_HTML = """<!DOCTYPE html>
       return num.toLocaleString();
     }
 
-    const DELTA_KEY = "agy_delta_baseline_v2";
+    const DELTA_KEY = "agy_delta_since_v3";
 
-    function getDeltaBaseline() {
+    function getDeltaSince() {
       try {
         const raw = localStorage.getItem(DELTA_KEY);
-        return raw ? JSON.parse(raw) : null;
-      } catch {
-        return null;
-      }
-    }
-
-    function buildDeltaSnapshot() {
-      const b = latestTotals.by_bucket || {};
-      return {
-        ts: Date.now(),
-        in: latestTotals.in_tokens || 0,
-        out: latestTotals.out_tokens || 0,
-        cache: latestTotals.cache_tokens || 0,
-        tools: latestTotals.tool_calls || 0,
-        by_bucket: {
-          gemini: { ...(b.gemini || { in: 0, out: 0 }) },
-          argon: { ...(b.argon || { in: 0, out: 0 }) },
-          claude_gpt: { ...(b.claude_gpt || { in: 0, out: 0 }) }
+        if (raw) {
+          const ts = parseInt(raw, 10);
+          if (!isNaN(ts) && ts > 0) return ts;
         }
-      };
+        // Migra eventuale timestamp dal vecchio formato v2
+        const oldRaw = localStorage.getItem("agy_delta_baseline_v2");
+        if (oldRaw) {
+          const oldObj = JSON.parse(oldRaw);
+          if (oldObj && typeof oldObj.ts === "number") {
+            localStorage.setItem(DELTA_KEY, String(oldObj.ts));
+            return oldObj.ts;
+          }
+        }
+      } catch {}
+      const now = Date.now();
+      try { localStorage.setItem(DELTA_KEY, String(now)); } catch {}
+      return now;
     }
 
     function resetDeltaCounter() {
-      if (!latestTotals || typeof latestTotals.in_tokens !== "number") return;
-      localStorage.setItem(DELTA_KEY, JSON.stringify(buildDeltaSnapshot()));
-      renderDeltaCounter();
+      try { localStorage.setItem(DELTA_KEY, String(Date.now())); } catch {}
+      fetchData();
     }
 
     function renderDeltaCounter() {
-      if (!latestTotals || typeof latestTotals.in_tokens !== "number") return;
-      let base = getDeltaBaseline();
-      if (!base) {
-        base = buildDeltaSnapshot();
-        localStorage.setItem(DELTA_KEY, JSON.stringify(base));
-      }
-      const dIn = Math.max(0, (latestTotals.in_tokens || 0) - base.in);
-      const dOut = Math.max(0, (latestTotals.out_tokens || 0) - base.out);
-      const dCache = Math.max(0, (latestTotals.cache_tokens || 0) - base.cache);
-      const dTools = Math.max(0, (latestTotals.tool_calls || 0) - base.tools);
-      const sinceStr = new Date(base.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (!latestTotals || !latestTotals.windows) return;
+      const sinceTs = getDeltaSince();
+      const s = latestTotals.windows.since || { in: 0, out: 0, cache: 0, tools: 0, by_bucket: {} };
+      const sinceStr = new Date(sinceTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-      document.getElementById("winDeltaMeta").textContent = `${t('Dal')} ${sinceStr} • +${formatNumber(dTools)} tools`;
-      document.getElementById("winDeltaInOut").textContent = `+${formatTokens(dIn)} in / +${formatTokens(dOut)} out`;
-      document.getElementById("winDeltaCache").textContent = `+cache ${formatTokens(dCache)}`;
+      document.getElementById("winDeltaMeta").textContent = `${t('Dal')} ${sinceStr} • +${formatNumber(s.tools || 0)} tools`;
+      document.getElementById("winDeltaInOut").textContent = `+${formatTokens(s.in || 0)} in / +${formatTokens(s.out || 0)} out`;
+      document.getElementById("winDeltaCache").textContent = `+cache ${formatTokens(s.cache || 0)}`;
 
-      const curB = latestTotals.by_bucket || {};
-      const baseB = base.by_bucket || {};
+      const curB = s.by_bucket || {};
       const defs = [
         { k: "gemini", label: "Gemini", color: "text-blue-400" },
-        { k: "argon", label: "Argon", color: "text-amber-400" },
         { k: "claude_gpt", label: "Claude/GPT", color: "text-purple-400" }
       ];
       document.getElementById("winDeltaBuckets").innerHTML = defs.map(d => {
         const c = curB[d.k] || { in: 0, out: 0 };
-        const p = baseB[d.k] || { in: 0, out: 0 };
-        const bi = Math.max(0, (c.in || 0) - (p.in || 0));
-        const bo = Math.max(0, (c.out || 0) - (p.out || 0));
-        return `<div class="bg-slate-900/70 rounded px-2 py-1"><div class="${d.color} font-semibold">${d.label}</div><div class="text-slate-300">+${formatTokens(bi)} / +${formatTokens(bo)}</div></div>`;
+        return `<div class="bg-slate-900/70 rounded px-2 py-1"><div class="${d.color} font-semibold">${d.label}</div><div class="text-slate-300">+${formatTokens(c.in || 0)} / +${formatTokens(c.out || 0)}</div></div>`;
       }).join("");
     }
 
@@ -898,7 +896,7 @@ INDEX_HTML = """<!DOCTYPE html>
       if (icon) icon.classList.add("animate-spin");
 
       try {
-        const res = await fetch("/api/stats?t=" + Date.now());
+        const res = await fetch("/api/stats?t=" + Date.now() + "&since=" + getDeltaSince());
         if (!res.ok) throw new Error("Errore API");
         const data = await res.json();
         
@@ -1271,7 +1269,14 @@ class LiveHandler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(str(e).encode("utf-8"))
         elif self.path.startswith("/api/stats"):
             try:
-                sessions, totals = collect_data(limit=250)
+                qs = parse_qs(urlparse(self.path).query)
+                since_dt = None
+                if "since" in qs and qs["since"]:
+                    try:
+                        since_dt = datetime.datetime.fromtimestamp(int(qs["since"][0]) / 1000.0)
+                    except Exception:
+                        since_dt = None
+                sessions, totals = collect_data(limit=250, since_dt=since_dt)
                 data = json.dumps({"sessions": sessions, "totals": totals})
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
